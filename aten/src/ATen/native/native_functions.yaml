@@ -16271,6 +16271,13 @@
     XPU: _fused_adam_kernel_xpu_
   autogen: _fused_adam.tensor_lr, _fused_adam.tensor_lr_out
 
+- func: _fused_adamw_sr_(Tensor(a!)[] self, Tensor[] grads, Tensor(b!)[] exp_avgs, Tensor(c!)[] exp_avg_sqs, Tensor[] state_steps, *, float lr, float beta1, float beta2, float weight_decay, float eps, bool maximize=False) -> ()
+  variants: function
+  dispatch:
+    CUDA: _fused_adamw_sr_cuda_
+  tags: nondeterministic_seeded
+  autogen: _fused_adamw_sr, _fused_adamw_sr.out
+
 - func: _fused_adamw_(Tensor(a!)[] self, Tensor(b!)[] grads, Tensor(c!)[] exp_avgs, Tensor(d!)[] exp_avg_sqs, Tensor(e!)[] max_exp_avg_sqs, Tensor[] state_steps, *, float lr, float beta1, float beta2, float weight_decay, float eps, bool amsgrad, bool maximize, Tensor? grad_scale=None, Tensor? found_inf=None) -> ()
   # Unlike "foreach" functions, lists of tensors should be guaranteed to be on the same device (for now).
   variants: function

@@ -3045,6 +3045,78 @@ class TestOptimRenewed(TestCase):
         )
 
 
+class TestFusedAdamWStochasticRounding(TestCase):
+    hw_classification = HardwareClassification.CUDA
+
+    @parametrize("size", [65536, 65539])
+    def test_second_moment(self, device, size):
+        # Starting at 1, both updates are too small for nearest BF16 rounding.
+        grad = torch.zeros(size, device=device, dtype=torch.bfloat16)
+        grad[1::2] = 2
+        step = torch.ones((), device=device)
+        kwargs = dict(lr=0.01, beta1=0.9, beta2=0.999, weight_decay=0.01, eps=1e-8)
+
+        def run(seed):
+            torch.manual_seed(seed)
+            p = torch.zeros_like(grad)
+            m = torch.zeros_like(grad)
+            v = torch.ones_like(grad)
+            torch.ops.aten._fused_adamw_sr_.default(
+                [p], [grad], [m], [v], [step], **kwargs
+            )
+            return p, m, v
+
+        p, m, v = run(42)
+        self.assertEqual(run(42), (p, m, v), atol=0, rtol=0)
+        self.assertNotEqual(run(43)[2], v, atol=0, rtol=0)
+        self.assertEqual(v[::2].float().mean(), 0.999, atol=0.0001, rtol=0)
+        self.assertEqual(v[1::2].float().mean(), 1.003, atol=0.0002, rtol=0)
+
+        # Rounding happens after the parameter update.
+        p_ref = torch.zeros_like(grad)
+        m_ref = torch.zeros_like(grad)
+        v_ref = torch.ones_like(grad)
+        torch._fused_adamw_(
+            [p_ref],
+            [grad],
+            [m_ref],
+            [v_ref],
+            [],
+            [step],
+            amsgrad=False,
+            maximize=False,
+            **kwargs,
+        )
+        self.assertEqual(p, p_ref, atol=0, rtol=0)
+        self.assertEqual(m, m_ref, atol=0, rtol=0)
+        self.assertEqual(v_ref, torch.ones_like(grad), atol=0, rtol=0)
+
+    def test_independent_launches(self, device):
+        # Exceed the fused optimizer metadata capacity even on CUDA 13.
+        shape = (253, 128)
+        v = torch.ones(shape, device=device, dtype=torch.bfloat16)
+        p, g, m = (torch.zeros_like(v) for _ in range(3))
+        steps = torch.ones(shape[0], device=device)
+        torch.ops.aten._fused_adamw_sr_.default(
+            list(p.unbind()),
+            list(g.unbind()),
+            list(m.unbind()),
+            list(v.unbind()),
+            list(steps.unbind()),
+            lr=0.01,
+            beta1=0.9,
+            beta2=0.999,
+            weight_decay=0.0,
+            eps=1e-8,
+        )
+        self.assertFalse((v[1:] == v[0]).all(dim=1).any().item())
+
+
+instantiate_device_type_tests(
+    TestFusedAdamWStochasticRounding, globals(), only_for="cuda"
+)
+
+
 class TestOptimizerLoadStateDictContext(TestCase):
     hw_classification = HardwareClassification.GENERIC
 

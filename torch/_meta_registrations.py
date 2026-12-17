@@ -4344,6 +4344,25 @@ def meta__fused_adam_(
         )
 
 
+@register_meta(aten._fused_adamw_sr_.default)
+def meta__fused_adamw_sr_(
+    self,
+    grads,
+    exp_avgs,
+    exp_avg_sqs,
+    state_steps,
+    *,
+    lr,
+    beta1,
+    beta2,
+    weight_decay,
+    eps,
+    maximize=False,
+):
+    # All outputs are updated in place without changing metadata.
+    return None
+
+
 @register_meta([aten._fused_adam.default])
 def meta__fused_adam(
     self,
