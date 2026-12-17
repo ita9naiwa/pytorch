@@ -82,12 +82,24 @@ constexpr uint8_t kExpAvgIdx = 2;
 constexpr uint8_t kExpAvgSqIdx = 3;
 constexpr uint8_t kMaxExpAvgSqIdx = 4;
 
+struct DefaultAdamRounding {
+  C10_DEVICE DefaultAdamRounding make_rounder() const {
+    return {};
+  }
+
+  template <typename T>
+  C10_DEVICE T operator()(T value) const {
+    return value;
+  }
+};
+
 template <
     typename scalar_type,
     typename opmath_t,
     int depth,
     ADAM_MODE adam_mode,
-    bool amsgrad>
+    bool amsgrad,
+    typename Round = DefaultAdamRounding>
 C10_DEVICE inline void adam_math(
     scalar_type r_args[depth][kILP],
     const opmath_t& lr,
@@ -99,7 +111,8 @@ C10_DEVICE inline void adam_math(
     const float* grad_scale_ptr,
     const float* found_inf_ptr,
     const opmath_t& bias_correction1,
-    const opmath_t& bias_correction2_sqrt) {
+    const opmath_t& bias_correction2_sqrt,
+    Round&& round = {}) {
   static_assert(depth == 4 || depth == 5);
 #pragma unroll
   for (int ii = 0; ii < kILP; ii++) {
@@ -150,7 +163,7 @@ C10_DEVICE inline void adam_math(
       r_args[kGradIdx][ii] = grad_to_store;
     }
     r_args[kExpAvgIdx][ii] = exp_avg;
-    r_args[kExpAvgSqIdx][ii] = exp_avg_sq;
+    r_args[kExpAvgSqIdx][ii] = round(exp_avg_sq);
     if constexpr (amsgrad) {
       r_args[kMaxExpAvgSqIdx][ii] = max_exp_avg_sq;
     }
@@ -169,8 +182,13 @@ C10_DEVICE inline void adam_math(
 // parameter updates accordingly. To be functionally on par with `torch.optim`
 // optimizers and `_multi_tensor` ones, the kernel below writes out gradients
 // only when `grad_scale_ptr != nullptr.
-template <typename scalar_type, int depth, ADAM_MODE adam_mode, bool amsgrad>
-struct FusedAdamMathFunctor {
+template <
+    typename scalar_type,
+    int depth,
+    ADAM_MODE adam_mode,
+    bool amsgrad,
+    typename Rounding = DefaultAdamRounding>
+struct FusedAdamMathFunctor : Rounding {
   static_assert(
       depth == 4 || depth == 5,
       "depth of 4 for Adam, depth of 5 for Adam with AMSGrad.");
@@ -216,6 +234,7 @@ struct FusedAdamMathFunctor {
       return {bias_correction1, bias_correction2_sqrt};
     }();
 
+    auto rounder = this->make_rounder();
     scalar_type* args[depth];
     scalar_type r_args[depth][kILP];
     const auto n = tl.numel_for_tensor[tensor_loc] - chunk_idx * chunk_size;
@@ -242,7 +261,8 @@ struct FusedAdamMathFunctor {
             grad_scale_ptr,
             found_inf_ptr,
             bias_correction1,
-            bias_correction2_sqrt);
+            bias_correction2_sqrt,
+            rounder);
 #pragma unroll
         for (int i = 0; i < depth; i++) {
           if (i != kGradIdx || grad_scale_ptr) {
@@ -265,7 +285,8 @@ struct FusedAdamMathFunctor {
             grad_scale_ptr,
             found_inf_ptr,
             bias_correction1,
-            bias_correction2_sqrt);
+            bias_correction2_sqrt,
+            rounder);
 #pragma unroll
         for (int i = 0; i < depth; i++) {
           if (i != kGradIdx || grad_scale_ptr) {

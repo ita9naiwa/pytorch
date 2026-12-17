@@ -290,7 +290,9 @@ struct TensorPieceAddresses {
 // over to the next launch. on_launch(continues, tensors_started) runs after
 // each launch on a full metadata struct, with tensors_started counting the
 // non-empty tensors begun so far; tensors_started - 1 is the index of the
-// tensor that continues only when lists are not split.
+// tensor that continues only when lists are not split. If provided, the
+// callable's prepare_launch() runs once before each launch, including the
+// final partial list, so its RNG state can be fresh for every kernel.
 template <
     int depth,
     typename metadata_t,
@@ -311,6 +313,9 @@ void multi_tensor_apply_entries(
   int loc_tensor_info = 0;
   int tensors_started = 0;
   const auto launch = [&] {
+    if constexpr (requires { callable.prepare_launch(); }) {
+      callable.prepare_launch();
+    }
     record_foreach_mta_launch();
     multi_tensor_apply_kernel<<<
         loc_block_info,
